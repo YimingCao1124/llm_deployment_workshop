@@ -21,6 +21,7 @@
 ## 你将搭建什么
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300}}}%%
 flowchart TB
     ra["<b>研究者 A</b><br/>浏览器 / Python"]
     rb["<b>研究者 B</b><br/>浏览器 / Python"]
@@ -57,6 +58,7 @@ flowchart TB
 ## 步骤一览
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300, "minNodeWidth": 0, "rankSpacing": 36}}}%%
 flowchart LR
     p1("<b>准备服务器</b><br/>第 1–3 步")
     p2("<b>部署模型</b><br/>第 4–5 步")
@@ -64,8 +66,10 @@ flowchart LR
     p4("<b>分享给研究者</b><br/>第 9–11 步")
     p5("<b>运维与排查</b><br/>第 12–13 步")
     p1 --> p2 --> p3 --> p4 --> p5
+    spacer[" <br/> <br/> "]
     classDef phase fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class p1,p2,p3,p4,p5 phase
+    style spacer fill:none,stroke:none
 ```
 
 | 阶段 | 步骤 | 谁来做 |

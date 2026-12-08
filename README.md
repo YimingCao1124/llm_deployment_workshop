@@ -21,6 +21,7 @@ Every command is shown. You run each one yourself; nothing is hidden in an insta
 ## What you will build
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300}}}%%
 flowchart TB
     ra["<b>Researcher A</b><br/>browser / Python"]
     rb["<b>Researcher B</b><br/>browser / Python"]
@@ -57,6 +58,7 @@ The model is loaded once and shared by everyone. Both services listen only on th
 ## Steps at a glance
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300, "minNodeWidth": 0, "rankSpacing": 36}}}%%
 flowchart LR
     p1("<b>Prepare<br/>the server</b><br/>Steps 1–3")
     p2("<b>Deploy<br/>the model</b><br/>Steps 4–5")
@@ -64,8 +66,10 @@ flowchart LR
     p4("<b>Share with<br/>researchers</b><br/>Steps 9–11")
     p5("<b>Operate and<br/>troubleshoot</b><br/>Steps 12–13")
     p1 --> p2 --> p3 --> p4 --> p5
+    spacer[" <br/> <br/> "]
     classDef phase fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class p1,p2,p3,p4,p5 phase
+    style spacer fill:none,stroke:none
 ```
 
 | Phase | Step | Who |
