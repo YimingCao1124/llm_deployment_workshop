@@ -1,0 +1,39 @@
+# Python virtual environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.uv-cache/
+
+# Model weights and Hugging Face caches (never commit these)
+models/
+*.safetensors
+*.bin
+*.gguf
+.cache/
+
+# Open WebUI application data
+open-webui/
+data/
+webui.db
+.webui_secret_key
+
+# Credentials and secrets
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+.vllm_api_key
+*api_key*
+
+# Logs and generated output
+*.log
+nohup.out
+response_*.json
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
