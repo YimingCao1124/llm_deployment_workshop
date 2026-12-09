@@ -108,11 +108,11 @@ Every command block has one of these labels:
 | Label | Meaning |
 |---|---|
 | 🟦 **Local computer** | A terminal on your own laptop or desktop. |
-| 🟩 **Remote GPU server** | Your first SSH session on the GPU server. |
-| 🟢 **Additional remote terminal** | Another terminal window that you connected to the server with `ssh llm-gpu`. |
-| 🔵 **Additional local terminal** | Another terminal window on your own computer, usually for an SSH tunnel that must stay open. |
+| 🟩 **Remote GPU server** | Your SSH session on the GPU server. |
+| 🟢 **Additional remote terminal** | A tmux session on the server, in which vLLM or Open WebUI runs. |
+| 🔵 **Additional local terminal** | Another terminal window on your own computer, for an SSH tunnel that must stay open. |
 
-Blue marks your own computer and green marks the server. A square is your first terminal there, and a circle is an additional terminal window.
+Blue marks your own computer and green marks the server. A square is your first terminal there, and a circle is an additional one.
 
 Two roles appear in the text. The **admin** deploys the model (Steps 1–7 and 9–12). A **researcher** only uses a model that an admin deployed (Step 8 and Step 11).
 
@@ -188,7 +188,7 @@ The procedure stays the same. Only these things change:
 
 3. **Serve (Step 5).** Change the model path and the served name. On a machine with 4 GPUs, set `--tensor-parallel-size 4` so that the model is split across them; on a single large GPU, keep `1`.
 
-   🟩 Run on: **Remote GPU server**
+   🟢 Run on: **Additional remote terminal** (tmux session `vllm`)
 
    ```bash
    vllm serve ~/models/Qwen3-32B \
@@ -311,9 +311,13 @@ Host llm-gpu
     IdentityFile $KEY_PATH
     IdentitiesOnly yes
     ServerAliveInterval 60
+    LocalForward 8000 127.0.0.1:8000
+    LocalForward 8080 127.0.0.1:8080
 EOF
 chmod 600 ~/.ssh/config
 ```
+
+The two `LocalForward` lines forward two ports to your computer: 8000 for the vLLM API (Step 5) and 8080 for Open WebUI (Step 10).
 
 Now open the session that you will use for the next steps.
 
@@ -452,7 +456,7 @@ python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 ✅ **Success:** the first command prints `0.34.0`. The second prints `2.14.0+cu130 True`; `True` means that PyTorch can use the GPU.
 
 > [!TIP]
-> Whenever you open a new terminal on the server and need this environment, run `cd ~/llm_deployment_workshop` and `source .venv/bin/activate` again. The steps below repeat these lines where they are needed.
+> Activate this environment again in every new tmux session and after every reconnect: `cd ~/llm_deployment_workshop`, then `source .venv/bin/activate`. The steps below repeat these lines where they are needed.
 
 <div align="right">
 
@@ -531,7 +535,17 @@ This writes a random key to a file that only your user can read.
 
 ### 5.2 Start vLLM
 
+Start vLLM inside tmux. tmux keeps a program running in the background, also after your SSH connection closes.
+
 🟩 Run on: **Remote GPU server**
+
+```bash
+tmux new -s vllm
+```
+
+You are now inside a tmux session named `vllm`. Start vLLM in it:
+
+🟢 Run on: **Additional remote terminal** (tmux session `vllm`)
 
 ```bash
 cd ~/llm_deployment_workshop
@@ -548,7 +562,7 @@ vllm serve ~/models/Qwen3-8B \
   --default-chat-template-kwargs '{"enable_thinking": false}'
 ```
 
-The command keeps running and prints its log in this terminal. Leave it open. (Step 12 shows how to keep vLLM running after you disconnect.)
+The command keeps running and prints its log. Leave the session without stopping vLLM: press <kbd>Ctrl</kbd>+<kbd>b</kbd>, release, then press <kbd>d</kbd>. This is called detaching.
 
 | Part of the command | Meaning |
 |---|---|
@@ -570,21 +584,13 @@ For a 30B–32B model, the model path, the served name and possibly `--tensor-pa
 
 ### 5.3 Watch the GPU while the model loads
 
-Open a new terminal window on your computer and connect to the server.
-
-🟦 Run on: **Local computer** (new terminal window)
-
-```bash
-ssh llm-gpu
-```
-
-🟢 Run on: **Additional remote terminal**
+🟩 Run on: **Remote GPU server**
 
 ```bash
 watch -n 1 nvidia-smi
 ```
 
-`Memory-Usage` grows while vLLM copies the weights from disk into GPU memory (about 15 GiB for Qwen3-8B). After that, vLLM reserves most of the remaining memory, up to the 90% limit, for the KV cache. The reserved memory stays in use while vLLM runs, even when nobody sends a request. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to leave `watch`, or keep it open for Step 9.
+`Memory-Usage` grows while vLLM copies the weights from disk into GPU memory (about 15 GiB for Qwen3-8B). After that, vLLM reserves most of the remaining memory, up to the 90% limit, for the KV cache. The reserved memory stays in use while vLLM runs, even when nobody sends a request. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to leave `watch`.
 
 ### 5.4 Know when the API is ready
 
@@ -592,6 +598,19 @@ Loading takes a few minutes. The API is ready when the health check in Step 6.1 
 
 - API address on the server: `http://127.0.0.1:8000/v1`
 - Model name: `qwen3-8b`
+
+To read the vLLM log, attach to its session:
+
+🟩 Run on: **Remote GPU server**
+
+```bash
+tmux attach -t vllm
+```
+
+Detach again with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>.
+
+> [!WARNING]
+> Do not press <kbd>Ctrl</kbd>+<kbd>C</kbd> here unless you want to stop vLLM.
 
 <div align="right">
 
@@ -605,15 +624,9 @@ Loading takes a few minutes. The API is ready when the health check in Step 6.1 
 
 > 🎯 **Goal:** confirm that the API server answers and that the model generates text.
 
-Open another terminal window on your computer and connect to the server. You will use this terminal for Steps 6, 7 and 9.
+Set the API key in this terminal. The `export` in Step 5.2 applies only inside the tmux session.
 
-🟦 Run on: **Local computer** (new terminal window)
-
-```bash
-ssh llm-gpu
-```
-
-🟢 Run on: **Additional remote terminal**
+🟩 Run on: **Remote GPU server**
 
 ```bash
 export VLLM_API_KEY="$(cat ~/.vllm_api_key)"
@@ -621,7 +634,7 @@ export VLLM_API_KEY="$(cat ~/.vllm_api_key)"
 
 ### 6.1 Health check
 
-🟢 Run on: **Additional remote terminal**
+🟩 Run on: **Remote GPU server**
 
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/health
@@ -631,7 +644,7 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/health
 
 ### 6.2 List the models
 
-🟢 Run on: **Additional remote terminal**
+🟩 Run on: **Remote GPU server**
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/models \
@@ -642,7 +655,7 @@ curl -s http://127.0.0.1:8000/v1/models \
 
 ### 6.3 Chat completion
 
-🟢 Run on: **Additional remote terminal**
+🟩 Run on: **Remote GPU server**
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/chat/completions \
@@ -711,7 +724,7 @@ In the request:
 - `temperature` controls randomness: lower values give more predictable answers, higher values more varied ones.
 - `max_tokens` is the upper limit for the length of the answer, in tokens.
 
-🟢 Run on: **Additional remote terminal** (the terminal from Step 6)
+🟩 Run on: **Remote GPU server**
 
 ```bash
 cd ~/llm_deployment_workshop
@@ -748,7 +761,7 @@ Ask the admin for:
 
 The default connection in this workshop is SSH port forwarding. If you cannot get SSH access to the server, do not ask for port 8000 to be opened. Ask the admin for an institution-approved shared endpoint instead, for example on a private network or behind authenticated HTTPS, and use its address as `VLLM_BASE_URL`. An unauthenticated vLLM API must never be exposed to the public internet.
 
-If you are the admin and already have the `llm-gpu` alias from Step 1, skip 8.1–8.3: your key already works.
+If you are the admin, skip 8.1–8.4: your SSH connection from Step 1 already forwards port 8000. Run 8.5 and 8.6 in a terminal on your own computer.
 
 ### 8.1 Researcher: create an SSH key
 
@@ -880,7 +893,7 @@ How many researchers one server can support depends on the model, the GPU and ho
 
 **Demonstration.** vLLM must be running (Step 5).
 
-🟢 Run on: **Additional remote terminal** (the terminal from Step 6, with `VLLM_API_KEY` set)
+🟩 Run on: **Remote GPU server** (with `VLLM_API_KEY` set)
 
 ```bash
 for i in 1 2 3; do
@@ -895,7 +908,7 @@ wait
 
 The `&` sends each request in the background, so all three are in progress at the same time. `wait` returns when all have finished. The shell prints job numbers such as `[1] 12345` while it does this; that is normal. Print the three answers:
 
-🟢 Run on: **Additional remote terminal**
+🟩 Run on: **Remote GPU server**
 
 ```bash
 for i in 1 2 3; do
@@ -904,10 +917,17 @@ for i in 1 2 3; do
 done
 ```
 
-✅ **Success:** three answers. While the requests run, look at the other two terminals:
+✅ **Success:** three answers.
 
-- The vLLM log prints a status line from time to time. It contains `Running: 3 reqs` when it catches all three requests in progress.
-- In `watch -n 1 nvidia-smi`, `GPU-Util` rises, while `Memory-Usage` stays the same: the three requests share the model that is already loaded.
+The vLLM log shows how they were processed:
+
+🟩 Run on: **Remote GPU server**
+
+```bash
+tmux attach -t vllm
+```
+
+The log prints a status line from time to time. It contains `Running: 3 reqs` when it catches all three requests in progress. Detach with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>. Then run `nvidia-smi`: `Memory-Usage` is the same as in Step 5.3, because the three requests shared the model that was already loaded.
 
 <div align="right">
 
@@ -927,7 +947,7 @@ Prerequisite: vLLM is running (Step 5).
 
 ### 10.1 Install
 
-🟢 Run on: **Additional remote terminal** (the terminal from Step 6)
+🟩 Run on: **Remote GPU server**
 
 ```bash
 mkdir -p ~/open-webui
@@ -942,7 +962,15 @@ uv pip install "open-webui==0.13.5" --torch-backend=cpu
 
 ### 10.2 Start
 
-🟢 Run on: **Additional remote terminal** (same terminal)
+Open WebUI runs in its own tmux session.
+
+🟩 Run on: **Remote GPU server**
+
+```bash
+tmux new -s webui
+```
+
+🟢 Run on: **Additional remote terminal** (tmux session `webui`)
 
 ```bash
 cd ~/open-webui
@@ -954,7 +982,7 @@ export ENABLE_OLLAMA_API=false
 open-webui serve --host 127.0.0.1 --port 8080
 ```
 
-The command keeps running. Leave the terminal open.
+The command keeps running. Detach with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>.
 
 | Setting | Meaning |
 |---|---|
@@ -972,21 +1000,15 @@ The command keeps running. Leave the terminal open.
 
 ### 10.3 Open it in your browser
 
-Open WebUI listens only on the server, so you reach it through an SSH tunnel.
-
-🔵 Run on: **Additional local terminal** (must stay open)
-
-```bash
-ssh -N -L 8080:127.0.0.1:8080 llm-gpu
-```
-
-🟦 Run on: **Local computer**
+🟩 Run on: **Remote GPU server**
 
 ```bash
 curl -s http://127.0.0.1:8080/health
 ```
 
-✅ **Success:** `{"status":true}`. If the connection fails, Open WebUI is still starting: wait and try again. Then open `http://localhost:8080` in your browser.
+✅ **Success:** `{"status":true}`. If the connection fails, Open WebUI is still starting: wait and try again.
+
+Then open `http://localhost:8080` in the browser on your computer. Open WebUI listens only on the server, and your SSH connection forwards port 8080 to it (Step 1.4).
 
 ### 10.4 Create the admin account and check the setup
 
@@ -1126,76 +1148,13 @@ Three actions are easy to confuse:
 
 | Action | What happens |
 |---|---|
-| Closing the terminal or losing the SSH connection | Programs started directly in that terminal are stopped. The server keeps running and keeps costing money. |
+| Closing the terminal or losing the SSH connection | vLLM and Open WebUI keep running, because they run inside tmux. The server keeps running and keeps costing money. |
 | Stopping a process (<kbd>Ctrl</kbd>+<kbd>C</kbd>) | That service stops and releases its GPU memory. The model files, the environments and the Open WebUI data stay on the disk. The server keeps running. |
 | Stopping the cloud instance | All processes end and billing for the GPU machine stops. The disk and everything on it is kept, and the storage is still charged. |
 
-### 12.1 Stop the services you started in Steps 5 and 10
+### 12.1 Disconnect, reconnect and check the status
 
-In the Open WebUI terminal (Step 10.2), press <kbd>Ctrl</kbd>+<kbd>C</kbd>. In the vLLM terminal (Step 5.2), press <kbd>Ctrl</kbd>+<kbd>C</kbd> and wait for the prompt to return. Check that the GPU memory was released:
-
-🟩 Run on: **Remote GPU server**
-
-```bash
-nvidia-smi --query-gpu=memory.used --format=csv
-```
-
-✅ **Success:** the value is close to 0 MiB.
-
-### 12.2 Start both services inside tmux
-
-tmux keeps programs running on the server when your SSH connection closes. Starting vLLM again does not download anything: the weights are loaded from `~/models/Qwen3-8B`.
-
-🟩 Run on: **Remote GPU server**
-
-```bash
-tmux new -s vllm
-```
-
-You are now inside a tmux session named `vllm`. Start vLLM in it:
-
-🟩 Run on: **Remote GPU server** (inside tmux session `vllm`)
-
-```bash
-cd ~/llm_deployment_workshop
-source .venv/bin/activate
-export VLLM_API_KEY="$(cat ~/.vllm_api_key)"
-vllm serve ~/models/Qwen3-8B \
-  --served-model-name qwen3-8b \
-  --host 127.0.0.1 \
-  --port 8000 \
-  --dtype bfloat16 \
-  --max-model-len 8192 \
-  --gpu-memory-utilization 0.90 \
-  --tensor-parallel-size 1 \
-  --default-chat-template-kwargs '{"enable_thinking": false}'
-```
-
-Leave the session without stopping vLLM: press <kbd>Ctrl</kbd>+<kbd>b</kbd>, release, then press <kbd>d</kbd>. This is called detaching. Then create a second session for Open WebUI:
-
-🟩 Run on: **Remote GPU server**
-
-```bash
-tmux new -s webui
-```
-
-🟩 Run on: **Remote GPU server** (inside tmux session `webui`)
-
-```bash
-cd ~/open-webui
-source .venv/bin/activate
-export DATA_DIR="$HOME/open-webui/data"
-export OPENAI_API_BASE_URL="http://127.0.0.1:8000/v1"
-export OPENAI_API_KEY="$(cat ~/.vllm_api_key)"
-export ENABLE_OLLAMA_API=false
-open-webui serve --host 127.0.0.1 --port 8080
-```
-
-Detach again with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>. Open WebUI starts with the accounts, chats and settings that it saved before.
-
-### 12.3 Disconnect, reconnect and check the status
-
-You can now close the SSH connection; both services keep running.
+Close the Open WebUI tab in your browser first: the SSH connection ends only when nothing uses the forwarded ports. Then leave the server. Both services keep running.
 
 🟩 Run on: **Remote GPU server**
 
@@ -1222,20 +1181,7 @@ nvidia-smi
 
 ✅ **Success:** `tmux ls` lists the sessions `vllm` and `webui`; the first `curl` prints `200`; the second prints `{"status":true}`; `nvidia-smi` shows the GPU memory in use and the vLLM process.
 
-To look at the log of a service, attach to its session:
-
-🟩 Run on: **Remote GPU server**
-
-```bash
-tmux attach -t vllm
-```
-
-Leave it with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>.
-
-> [!WARNING]
-> Do not press <kbd>Ctrl</kbd>+<kbd>C</kbd> here unless you want to stop vLLM.
-
-### 12.4 Stop the services
+### 12.2 Stop the services
 
 Stop Open WebUI first, then vLLM. For each one: attach, press <kbd>Ctrl</kbd>+<kbd>C</kbd>, wait for the prompt, and type `exit` to close the session.
 
@@ -1251,9 +1197,66 @@ tmux attach -t webui
 tmux attach -t vllm
 ```
 
-Check the result with the command from 12.1. To start the services again, repeat 12.2.
+Check that the GPU memory was released:
 
-### 12.5 Stop the cloud instance
+🟩 Run on: **Remote GPU server**
+
+```bash
+nvidia-smi --query-gpu=memory.used --format=csv
+```
+
+✅ **Success:** the value is close to 0 MiB.
+
+### 12.3 Start the services again
+
+Starting vLLM again does not download anything: the weights are loaded from `~/models/Qwen3-8B`.
+
+🟩 Run on: **Remote GPU server**
+
+```bash
+tmux new -s vllm
+```
+
+🟢 Run on: **Additional remote terminal** (tmux session `vllm`)
+
+```bash
+cd ~/llm_deployment_workshop
+source .venv/bin/activate
+export VLLM_API_KEY="$(cat ~/.vllm_api_key)"
+vllm serve ~/models/Qwen3-8B \
+  --served-model-name qwen3-8b \
+  --host 127.0.0.1 \
+  --port 8000 \
+  --dtype bfloat16 \
+  --max-model-len 8192 \
+  --gpu-memory-utilization 0.90 \
+  --tensor-parallel-size 1 \
+  --default-chat-template-kwargs '{"enable_thinking": false}'
+```
+
+Detach with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>. Then start Open WebUI:
+
+🟩 Run on: **Remote GPU server**
+
+```bash
+tmux new -s webui
+```
+
+🟢 Run on: **Additional remote terminal** (tmux session `webui`)
+
+```bash
+cd ~/open-webui
+source .venv/bin/activate
+export DATA_DIR="$HOME/open-webui/data"
+export OPENAI_API_BASE_URL="http://127.0.0.1:8000/v1"
+export OPENAI_API_KEY="$(cat ~/.vllm_api_key)"
+export ENABLE_OLLAMA_API=false
+open-webui serve --host 127.0.0.1 --port 8080
+```
+
+Detach again with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>. Open WebUI starts with the accounts, chats and settings that it saved before.
+
+### 12.4 Stop the cloud instance
 
 Stopping the services does not stop the costs. When you are done for the day, stop the machine:
 
@@ -1263,7 +1266,7 @@ Stopping the services does not stop the costs. When you are done for the day, st
 After a stop:
 
 - You no longer pay for the GPU machine, but you still pay for the storage attached to it until you delete it.
-- The model files, both Python environments and the Open WebUI data are kept. After you start the machine again, repeat 12.2. Nothing has to be downloaded or installed again.
+- The model files, both Python environments and the Open WebUI data are kept. After you start the machine again, repeat 12.3. Nothing has to be downloaded or installed again.
 - On AWS, the public address of an instance usually changes when it is started again. Update `HostName` in `~/.ssh/config` on your computer.
 
 > [!CAUTION]
@@ -1405,7 +1408,7 @@ ss -ltn | grep -E ':8000|:8080'
 tmux ls
 ```
 
-- No line for `:8000`: look at the vLLM terminal or tmux session. If it is still loading, wait. If it shows an error, fix that and start vLLM again.
+- No line for `:8000`: read the vLLM log with `tmux attach -t vllm`. If it is still loading, wait. If it shows an error, fix that and start vLLM again. If `tmux ls` lists no session named `vllm`, start vLLM (Step 12.3).
 - On a local computer, the same error means that the SSH tunnel is not running (see 13.11).
 
 <a id="ts-8"></a>
@@ -1414,7 +1417,7 @@ tmux ls
 
 The API answers with HTTP 404 and a message that the model does not exist. The `model` field must be exactly the served model name, not the Hugging Face ID and not the directory path.
 
-🟢 Run on: **Additional remote terminal** (with `VLLM_API_KEY` set)
+🟩 Run on: **Remote GPU server** (with `VLLM_API_KEY` set)
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/models \
@@ -1429,7 +1432,7 @@ Use the value of `id` (`qwen3-8b`) in your request, or set `VLLM_MODEL` to it fo
 
 The API answers with HTTP 401. The key is missing or does not match the key that vLLM was started with. Environment variables are not shared between terminals.
 
-🟢 Run on: **Additional remote terminal**
+🟩 Run on: **Remote GPU server**
 
 ```bash
 echo ${#VLLM_API_KEY}
@@ -1460,8 +1463,8 @@ curl -s http://127.0.0.1:8000/v1/models \
 
 | Message | Meaning | Fix |
 |---|---|---|
-| `Address already in use` when starting a tunnel | Another program on your computer, often an older tunnel, already uses that local port. | Close the old tunnel, or use another local port (below). |
-| `Connection refused` in the browser or `curl`, while the tunnel runs | The service on the server is not running. | Ask the admin to check Step 12.3. |
+| `Address already in use` when you connect or start a tunnel | Another program on your computer, often an older SSH connection, already uses that local port. | Close the old connection, or use another local port (below). |
+| `open failed: connect failed: Connection refused` in the SSH terminal, and the browser or `curl` reports a connection reset | The service on the server is not running. | Ask the admin to check Step 12.1. |
 | `open failed: administratively prohibited` in the tunnel terminal | Your SSH key is not allowed to forward to that port. | Ask the admin (Steps 8.2 and 11.2). |
 | `Permission denied (publickey)` | The server does not know your key, or SSH used a different key. | Check `IdentityFile` in `~/.ssh/config`; ask the admin to add your public key. |
 | The connection times out | Port 22 of the server cannot be reached from your network. | Ask your administrator about network or VPN requirements. |
@@ -1484,6 +1487,8 @@ ssh -N -L 18000:127.0.0.1:8000 -L 18080:127.0.0.1:8080 llm-gpu
 ```
 
 Then open `http://localhost:18080` in the browser, and for the Python example run `export VLLM_BASE_URL="http://127.0.0.1:18000/v1"`.
+
+The admin changes the local ports in `~/.ssh/config` instead: replace the first number of the two `LocalForward` lines, for example `LocalForward 18080 127.0.0.1:8080`, and connect again.
 
 <div align="right">
 
@@ -1509,6 +1514,11 @@ Executed on a local computer without a GPU (macOS, 8 December 2026):
 - Open WebUI 0.13.5, installed with uv and connected to the mock API: connection through environment variables, first admin account, automatic closing of sign-up, **Add User**, **Make Public**, separate chat histories for two accounts, and data kept across a restart. The interface labels in Steps 10 and 11 come from this run.
 - The restricted SSH key options and `ssh -N -L` tunnels of Steps 8 and 11, against a local test SSH server.
 
+Executed over SSH on a RONIN machine (Ubuntu 22.04, 8 December 2026), without starting vLLM or Open WebUI:
+
+- The SSH alias of Step 1.4: one connection runs commands on the server and at the same time forwards a local port to a service that listens on the server's `127.0.0.1`.
+- tmux as used in Steps 5, 10 and 12: a session keeps running after the SSH connection closes, and a variable exported inside a session is not set outside it.
+
 Checked against official documentation and source code only, and still to be confirmed on a GPU server:
 
 - Step 1 (RONIN and AWS console) and the outputs of Step 2.
@@ -1516,7 +1526,7 @@ Checked against official documentation and source code only, and still to be con
 - Step 4: the full 16.4 GB download.
 - Step 5: `vllm serve` with all its options, loading time and memory use.
 - Steps 6, 7 and 9 against a real vLLM server, and Step 10 with Open WebUI connected to vLLM.
-- Step 12 (tmux and stopping the instance), the error messages in Step 13, and the larger-model variants.
+- Step 12 (stopping and restarting the services, stopping the instance), the error messages in Step 13, and the larger-model variants.
 
 <a id="security"></a>
 

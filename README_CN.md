@@ -108,11 +108,11 @@ flowchart LR
 | 标签 | 含义 |
 |---|---|
 | 🟦 **Local computer** | 你自己的笔记本或台式机上的终端。 |
-| 🟩 **Remote GPU server** | 你在 GPU 服务器上的第一个 SSH 会话。 |
-| 🟢 **Additional remote terminal** | 另开的一个终端窗口，并已用 `ssh llm-gpu` 连到服务器。 |
-| 🔵 **Additional local terminal** | 本地电脑上另开的一个终端窗口，通常用来运行需要一直开着的 SSH tunnel。 |
+| 🟩 **Remote GPU server** | 你在 GPU 服务器上的 SSH 会话。 |
+| 🟢 **Additional remote terminal** | 服务器上的一个 tmux 会话，vLLM 或 Open WebUI 在其中运行。 |
+| 🔵 **Additional local terminal** | 本地电脑上另开的一个终端窗口，用来运行需要一直开着的 SSH tunnel。 |
 
-蓝色表示你自己的电脑，绿色表示服务器。方块是你在那里的第一个终端，圆点是另开的终端窗口。
+蓝色表示你自己的电脑，绿色表示服务器。方块是你在那里的第一个终端，圆点是另外的终端。
 
 文中有两种角色。**管理员（admin）** 负责部署模型（第 1–7 步和第 9–12 步）。**研究者（researcher）** 只使用管理员已经部署好的模型（第 8 步和第 11 步）。
 
@@ -188,7 +188,7 @@ GPU 显存被三部分占用：
 
 3. **启动服务（第 5 步）。** 修改模型路径和对外的模型名。在 4 块 GPU 的机器上，设置 `--tensor-parallel-size 4`，把模型拆分到 4 块 GPU 上；在单块大显存 GPU 上保持 `1`。
 
-   🟩 运行位置：**Remote GPU server**
+   🟢 运行位置：**Additional remote terminal**（tmux 会话 `vllm`）
 
    ```bash
    vllm serve ~/models/Qwen3-32B \
@@ -311,9 +311,13 @@ Host llm-gpu
     IdentityFile $KEY_PATH
     IdentitiesOnly yes
     ServerAliveInterval 60
+    LocalForward 8000 127.0.0.1:8000
+    LocalForward 8080 127.0.0.1:8080
 EOF
 chmod 600 ~/.ssh/config
 ```
+
+这两行 `LocalForward` 把两个端口转发到你的电脑：8000 对应 vLLM API（第 5 步），8080 对应 Open WebUI（第 10 步）。
 
 现在打开接下来几步要用的会话。
 
@@ -452,7 +456,7 @@ python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 ✅ **成功的标志**：第一条命令打印 `0.34.0`。第二条打印 `2.14.0+cu130 True`；`True` 表示 PyTorch 可以使用 GPU。
 
 > [!TIP]
-> 以后每次在服务器上新开终端并需要这个环境时，都要重新执行 `cd ~/llm_deployment_workshop` 和 `source .venv/bin/activate`。后面的步骤在需要的地方会重复写出这两行。
+> 每次新建 tmux 会话或重新连接服务器后，都要重新激活这个环境：先执行 `cd ~/llm_deployment_workshop`，再执行 `source .venv/bin/activate`。后面的步骤在需要的地方会重复写出这两行。
 
 <div align="right">
 
@@ -531,7 +535,17 @@ chmod 600 ~/.vllm_api_key
 
 ### 5.2 启动 vLLM
 
+在 tmux 里启动 vLLM。tmux 让程序在后台持续运行，SSH 连接断开后也不会停止。
+
 🟩 运行位置：**Remote GPU server**
+
+```bash
+tmux new -s vllm
+```
+
+现在你在一个名为 `vllm` 的 tmux 会话里。在其中启动 vLLM：
+
+🟢 运行位置：**Additional remote terminal**（tmux 会话 `vllm`）
 
 ```bash
 cd ~/llm_deployment_workshop
@@ -548,7 +562,7 @@ vllm serve ~/models/Qwen3-8B \
   --default-chat-template-kwargs '{"enable_thinking": false}'
 ```
 
-这条命令会一直运行，并在这个终端里输出日志。保持它开着。（第 12 步会讲如何在断开连接后让 vLLM 继续运行。）
+这条命令会一直运行并输出日志。离开这个会话但不停止 vLLM：按 <kbd>Ctrl</kbd>+<kbd>b</kbd>，松开，再按 <kbd>d</kbd>。这个操作叫 detach。
 
 | 命令的组成部分 | 含义 |
 |---|---|
@@ -570,21 +584,13 @@ vllm serve ~/models/Qwen3-8B \
 
 ### 5.3 在模型加载时观察 GPU
 
-在你的电脑上新开一个终端窗口，连接到服务器。
-
-🟦 运行位置：**Local computer**（新开的终端窗口）
-
-```bash
-ssh llm-gpu
-```
-
-🟢 运行位置：**Additional remote terminal**
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 watch -n 1 nvidia-smi
 ```
 
-vLLM 把权重从磁盘复制到 GPU 显存的过程中，`Memory-Usage` 会不断增长（Qwen3-8B 约 15 GiB）。之后，vLLM 会把剩余显存的大部分预留给 KV cache，直到 90% 的上限。只要 vLLM 在运行，这部分预留的显存就一直被占用，即使没有人发送请求。按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 退出 `watch`，或者留着它在第 9 步使用。
+vLLM 把权重从磁盘复制到 GPU 显存的过程中，`Memory-Usage` 会不断增长（Qwen3-8B 约 15 GiB）。之后，vLLM 会把剩余显存的大部分预留给 KV cache，直到 90% 的上限。只要 vLLM 在运行，这部分预留的显存就一直被占用，即使没有人发送请求。按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 退出 `watch`。
 
 ### 5.4 如何知道 API 已就绪
 
@@ -592,6 +598,19 @@ vLLM 把权重从磁盘复制到 GPU 显存的过程中，`Memory-Usage` 会不�
 
 - 服务器上的 API 地址：`http://127.0.0.1:8000/v1`
 - 模型名：`qwen3-8b`
+
+要查看 vLLM 的日志，attach 到它的会话：
+
+🟩 运行位置：**Remote GPU server**
+
+```bash
+tmux attach -t vllm
+```
+
+再用 <kbd>Ctrl</kbd>+<kbd>b</kbd>、然后 <kbd>d</kbd> 来 detach。
+
+> [!WARNING]
+> 除非你确实想停止 vLLM，否则不要在这里按 <kbd>Ctrl</kbd>+<kbd>C</kbd>。
 
 <div align="right">
 
@@ -605,15 +624,9 @@ vLLM 把权重从磁盘复制到 GPU 显存的过程中，`Memory-Usage` 会不�
 
 > 🎯 **目标**：确认 API server 有响应，并且模型能生成文本。
 
-在你的电脑上再开一个终端窗口，连接到服务器。第 6、7、9 步都用这个终端。
+在这个终端里设置 API key。第 5.2 步里的 `export` 只在 tmux 会话内有效。
 
-🟦 运行位置：**Local computer**（新开的终端窗口）
-
-```bash
-ssh llm-gpu
-```
-
-🟢 运行位置：**Additional remote terminal**
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 export VLLM_API_KEY="$(cat ~/.vllm_api_key)"
@@ -621,7 +634,7 @@ export VLLM_API_KEY="$(cat ~/.vllm_api_key)"
 
 ### 6.1 Health check
 
-🟢 运行位置：**Additional remote terminal**
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/health
@@ -631,7 +644,7 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/health
 
 ### 6.2 列出模型
 
-🟢 运行位置：**Additional remote terminal**
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/models \
@@ -642,7 +655,7 @@ curl -s http://127.0.0.1:8000/v1/models \
 
 ### 6.3 Chat completion
 
-🟢 运行位置：**Additional remote terminal**
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/chat/completions \
@@ -711,7 +724,7 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 - `temperature` 控制随机性：值越低，回答越稳定；值越高，回答越多样。
 - `max_tokens` 是回答长度的上限，单位是 token。
 
-🟢 运行位置：**Additional remote terminal**（第 6 步的那个终端）
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 cd ~/llm_deployment_workshop
@@ -748,7 +761,7 @@ python examples/inference.py
 
 本 workshop 默认的连接方式是 SSH 端口转发。如果你无法获得服务器的 SSH 访问权限，不要要求开放 8000 端口。请向管理员索取机构认可的共享端点，例如位于内部网络中或带认证的 HTTPS 端点，并把它的地址用作 `VLLM_BASE_URL`。未经认证的 vLLM API 绝不能暴露在公网上。
 
-如果你就是管理员，并且已经有第 1 步创建的 `llm-gpu` 别名，可以跳过 8.1–8.3：你的 key 已经可用。
+如果你就是管理员，跳过 8.1–8.4：你在第 1 步建立的 SSH 连接已经转发了 8000 端口。8.5 和 8.6 在你自己电脑的终端里执行。
 
 ### 8.1 研究者：创建 SSH key
 
@@ -880,7 +893,7 @@ python examples/inference.py
 
 **演示。** vLLM 必须正在运行（第 5 步）。
 
-🟢 运行位置：**Additional remote terminal**（第 6 步的那个终端，已设置 `VLLM_API_KEY`）
+🟩 运行位置：**Remote GPU server**（已设置 `VLLM_API_KEY`）
 
 ```bash
 for i in 1 2 3; do
@@ -895,7 +908,7 @@ wait
 
 `&` 把每个请求放到后台执行，所以三个请求是同时进行的。`wait` 会在全部完成后返回。这期间 shell 会打印类似 `[1] 12345` 的作业编号，这是正常的。打印三个回答：
 
-🟢 运行位置：**Additional remote terminal**
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 for i in 1 2 3; do
@@ -904,10 +917,17 @@ for i in 1 2 3; do
 done
 ```
 
-✅ **成功的标志**：得到三个回答。请求进行期间，看一下另外两个终端：
+✅ **成功的标志**：得到三个回答。
 
-- vLLM 的日志每隔一段时间会打印一行状态。当它正好统计到三个请求都在进行时，其中会有 `Running: 3 reqs`。
-- 在 `watch -n 1 nvidia-smi` 里，`GPU-Util` 升高，而 `Memory-Usage` 保持不变：三个请求共用已经加载好的同一个模型。
+vLLM 的日志记录了它们是如何被处理的：
+
+🟩 运行位置：**Remote GPU server**
+
+```bash
+tmux attach -t vllm
+```
+
+日志每隔一段时间会打印一行状态。当它正好统计到三个请求都在进行时，其中会有 `Running: 3 reqs`。用 <kbd>Ctrl</kbd>+<kbd>b</kbd>、然后 <kbd>d</kbd> 来 detach。再执行 `nvidia-smi`：`Memory-Usage` 与第 5.3 步时相同，因为三个请求共用已经加载好的同一个模型。
 
 <div align="right">
 
@@ -927,7 +947,7 @@ Open WebUI 用它的官方 Python 包安装，放在单独的 uv 环境里。之
 
 ### 10.1 安装
 
-🟢 运行位置：**Additional remote terminal**（第 6 步的那个终端）
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 mkdir -p ~/open-webui
@@ -942,7 +962,15 @@ uv pip install "open-webui==0.13.5" --torch-backend=cpu
 
 ### 10.2 启动
 
-🟢 运行位置：**Additional remote terminal**（同一个终端）
+Open WebUI 运行在它自己的 tmux 会话里。
+
+🟩 运行位置：**Remote GPU server**
+
+```bash
+tmux new -s webui
+```
+
+🟢 运行位置：**Additional remote terminal**（tmux 会话 `webui`）
 
 ```bash
 cd ~/open-webui
@@ -954,7 +982,7 @@ export ENABLE_OLLAMA_API=false
 open-webui serve --host 127.0.0.1 --port 8080
 ```
 
-这条命令会一直运行。保持终端开着。
+这条命令会一直运行。用 <kbd>Ctrl</kbd>+<kbd>b</kbd>、然后 <kbd>d</kbd> 来 detach。
 
 | 设置 | 含义 |
 |---|---|
@@ -972,21 +1000,15 @@ open-webui serve --host 127.0.0.1 --port 8080
 
 ### 10.3 在浏览器中打开
 
-Open WebUI 只在服务器本机监听，所以要通过 SSH tunnel 访问。
-
-🔵 运行位置：**Additional local terminal**（必须一直开着）
-
-```bash
-ssh -N -L 8080:127.0.0.1:8080 llm-gpu
-```
-
-🟦 运行位置：**Local computer**
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 curl -s http://127.0.0.1:8080/health
 ```
 
-✅ **成功的标志**：`{"status":true}`。如果连接失败，说明 Open WebUI 还在启动：等一会儿再试。然后在浏览器中打开 `http://localhost:8080`。
+✅ **成功的标志**：`{"status":true}`。如果连接失败，说明 Open WebUI 还在启动：等一会儿再试。
+
+然后在你电脑的浏览器中打开 `http://localhost:8080`。Open WebUI 只在服务器本机监听，你的 SSH 连接把 8080 端口转发给它（第 1.4 步）。
 
 ### 10.4 创建管理员账号并检查配置
 
@@ -1126,76 +1148,13 @@ ssh -N -L 8080:127.0.0.1:8080 llm-gpu
 
 | 操作 | 结果 |
 |---|---|
-| 关闭终端或 SSH 连接断开 | 直接在那个终端里启动的程序会被停止。服务器继续运行，也继续计费。 |
+| 关闭终端或 SSH 连接断开 | vLLM 和 Open WebUI 继续运行，因为它们运行在 tmux 里。服务器继续运行，也继续计费。 |
 | 停止进程（<kbd>Ctrl</kbd>+<kbd>C</kbd>） | 对应的服务停止，并释放它占用的 GPU 显存。模型文件、Python 环境和 Open WebUI 的数据仍然留在磁盘上。服务器继续运行。 |
 | 停止云实例 | 所有进程结束，GPU 机器停止计费。磁盘以及上面的所有内容都会保留，存储仍然收费。 |
 
-### 12.1 停止第 5 步和第 10 步中启动的服务
+### 12.1 断开、重新连接并检查状态
 
-在 Open WebUI 的终端（第 10.2 步）里按 <kbd>Ctrl</kbd>+<kbd>C</kbd>。在 vLLM 的终端（第 5.2 步）里按 <kbd>Ctrl</kbd>+<kbd>C</kbd>，等待提示符出现。检查 GPU 显存是否已经释放：
-
-🟩 运行位置：**Remote GPU server**
-
-```bash
-nvidia-smi --query-gpu=memory.used --format=csv
-```
-
-✅ **成功的标志**：数值接近 0 MiB。
-
-### 12.2 在 tmux 中启动两个服务
-
-tmux 可以让程序在 SSH 连接关闭后继续在服务器上运行。再次启动 vLLM 不会下载任何东西：权重直接从 `~/models/Qwen3-8B` 加载。
-
-🟩 运行位置：**Remote GPU server**
-
-```bash
-tmux new -s vllm
-```
-
-现在你在一个名为 `vllm` 的 tmux 会话里。在其中启动 vLLM：
-
-🟩 运行位置：**Remote GPU server**（在 tmux 会话 `vllm` 中）
-
-```bash
-cd ~/llm_deployment_workshop
-source .venv/bin/activate
-export VLLM_API_KEY="$(cat ~/.vllm_api_key)"
-vllm serve ~/models/Qwen3-8B \
-  --served-model-name qwen3-8b \
-  --host 127.0.0.1 \
-  --port 8000 \
-  --dtype bfloat16 \
-  --max-model-len 8192 \
-  --gpu-memory-utilization 0.90 \
-  --tensor-parallel-size 1 \
-  --default-chat-template-kwargs '{"enable_thinking": false}'
-```
-
-离开这个会话但不停止 vLLM：按 <kbd>Ctrl</kbd>+<kbd>b</kbd>，松开，再按 <kbd>d</kbd>。这个操作叫 detach。然后为 Open WebUI 创建第二个会话：
-
-🟩 运行位置：**Remote GPU server**
-
-```bash
-tmux new -s webui
-```
-
-🟩 运行位置：**Remote GPU server**（在 tmux 会话 `webui` 中）
-
-```bash
-cd ~/open-webui
-source .venv/bin/activate
-export DATA_DIR="$HOME/open-webui/data"
-export OPENAI_API_BASE_URL="http://127.0.0.1:8000/v1"
-export OPENAI_API_KEY="$(cat ~/.vllm_api_key)"
-export ENABLE_OLLAMA_API=false
-open-webui serve --host 127.0.0.1 --port 8080
-```
-
-再次用 <kbd>Ctrl</kbd>+<kbd>b</kbd>、然后 <kbd>d</kbd> 来 detach。Open WebUI 启动后，之前保存的账号、对话和设置都还在。
-
-### 12.3 断开、重新连接并检查状态
-
-现在可以关闭 SSH 连接了；两个服务会继续运行。
+先关掉浏览器里的 Open WebUI 标签页：只有当转发的端口不再被使用时，SSH 连接才会结束。然后离开服务器。两个服务会继续运行。
 
 🟩 运行位置：**Remote GPU server**
 
@@ -1222,20 +1181,7 @@ nvidia-smi
 
 ✅ **成功的标志**：`tmux ls` 列出 `vllm` 和 `webui` 两个会话；第一条 `curl` 打印 `200`；第二条打印 `{"status":true}`；`nvidia-smi` 显示 GPU 显存已被占用，并列出 vLLM 进程。
 
-要查看某个服务的日志，attach 到它的会话：
-
-🟩 运行位置：**Remote GPU server**
-
-```bash
-tmux attach -t vllm
-```
-
-用 <kbd>Ctrl</kbd>+<kbd>b</kbd>、然后 <kbd>d</kbd> 离开。
-
-> [!WARNING]
-> 除非你确实想停止 vLLM，否则不要在这里按 <kbd>Ctrl</kbd>+<kbd>C</kbd>。
-
-### 12.4 停止服务
+### 12.2 停止服务
 
 先停 Open WebUI，再停 vLLM。对每个服务：attach，按 <kbd>Ctrl</kbd>+<kbd>C</kbd>，等待提示符出现，然后输入 `exit` 关闭会话。
 
@@ -1251,9 +1197,66 @@ tmux attach -t webui
 tmux attach -t vllm
 ```
 
-用 12.1 的命令检查结果。要再次启动服务，重复 12.2。
+检查 GPU 显存是否已经释放：
 
-### 12.5 停止云实例
+🟩 运行位置：**Remote GPU server**
+
+```bash
+nvidia-smi --query-gpu=memory.used --format=csv
+```
+
+✅ **成功的标志**：数值接近 0 MiB。
+
+### 12.3 再次启动服务
+
+再次启动 vLLM 不会下载任何东西：权重直接从 `~/models/Qwen3-8B` 加载。
+
+🟩 运行位置：**Remote GPU server**
+
+```bash
+tmux new -s vllm
+```
+
+🟢 运行位置：**Additional remote terminal**（tmux 会话 `vllm`）
+
+```bash
+cd ~/llm_deployment_workshop
+source .venv/bin/activate
+export VLLM_API_KEY="$(cat ~/.vllm_api_key)"
+vllm serve ~/models/Qwen3-8B \
+  --served-model-name qwen3-8b \
+  --host 127.0.0.1 \
+  --port 8000 \
+  --dtype bfloat16 \
+  --max-model-len 8192 \
+  --gpu-memory-utilization 0.90 \
+  --tensor-parallel-size 1 \
+  --default-chat-template-kwargs '{"enable_thinking": false}'
+```
+
+用 <kbd>Ctrl</kbd>+<kbd>b</kbd>、然后 <kbd>d</kbd> 来 detach。然后启动 Open WebUI：
+
+🟩 运行位置：**Remote GPU server**
+
+```bash
+tmux new -s webui
+```
+
+🟢 运行位置：**Additional remote terminal**（tmux 会话 `webui`）
+
+```bash
+cd ~/open-webui
+source .venv/bin/activate
+export DATA_DIR="$HOME/open-webui/data"
+export OPENAI_API_BASE_URL="http://127.0.0.1:8000/v1"
+export OPENAI_API_KEY="$(cat ~/.vllm_api_key)"
+export ENABLE_OLLAMA_API=false
+open-webui serve --host 127.0.0.1 --port 8080
+```
+
+再次用 <kbd>Ctrl</kbd>+<kbd>b</kbd>、然后 <kbd>d</kbd> 来 detach。Open WebUI 启动后，之前保存的账号、对话和设置都还在。
+
+### 12.4 停止云实例
 
 停止服务并不会停止计费。当天用完后，请停止机器：
 
@@ -1263,7 +1266,7 @@ tmux attach -t vllm
 停止之后：
 
 - 你不再为 GPU 机器付费，但在删除之前，仍然要为挂载在它上面的存储付费。
-- 模型文件、两个 Python 环境和 Open WebUI 的数据都会保留。再次启动机器后，重复 12.2 即可，不需要重新下载或安装任何东西。
+- 模型文件、两个 Python 环境和 Open WebUI 的数据都会保留。再次启动机器后，重复 12.3 即可，不需要重新下载或安装任何东西。
 - 在 AWS 上，实例重新启动后公网地址通常会改变。请更新你电脑上 `~/.ssh/config` 里的 `HostName`。
 
 > [!CAUTION]
@@ -1405,7 +1408,7 @@ ss -ltn | grep -E ':8000|:8080'
 tmux ls
 ```
 
-- 没有 `:8000` 这一行：查看 vLLM 所在的终端或 tmux 会话。如果还在加载，就等待。如果显示了错误，先解决它，再重新启动 vLLM。
+- 没有 `:8000` 这一行：用 `tmux attach -t vllm` 查看 vLLM 的日志。如果还在加载，就等待。如果显示了错误，先解决它，再重新启动 vLLM。如果 `tmux ls` 没有列出名为 `vllm` 的会话，就启动 vLLM（第 12.3 步）。
 - 在本地电脑上出现同样的错误，说明 SSH tunnel 没有在运行（见 13.11）。
 
 <a id="ts-8"></a>
@@ -1414,7 +1417,7 @@ tmux ls
 
 API 返回 HTTP 404，并提示模型不存在。`model` 字段必须与对外的模型名完全一致，不能是 Hugging Face 的模型 ID，也不能是目录路径。
 
-🟢 运行位置：**Additional remote terminal**（已设置 `VLLM_API_KEY`）
+🟩 运行位置：**Remote GPU server**（已设置 `VLLM_API_KEY`）
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/models \
@@ -1429,7 +1432,7 @@ curl -s http://127.0.0.1:8000/v1/models \
 
 API 返回 HTTP 401。说明没有带 key，或者 key 与启动 vLLM 时使用的不一致。环境变量不会在不同终端之间共享。
 
-🟢 运行位置：**Additional remote terminal**
+🟩 运行位置：**Remote GPU server**
 
 ```bash
 echo ${#VLLM_API_KEY}
@@ -1460,8 +1463,8 @@ curl -s http://127.0.0.1:8000/v1/models \
 
 | 提示信息 | 含义 | 解决办法 |
 |---|---|---|
-| 启动 tunnel 时出现 `Address already in use` | 你电脑上的另一个程序（常常是之前没关的 tunnel）已经占用了这个本地端口。 | 关掉旧的 tunnel，或者换一个本地端口（见下文）。 |
-| tunnel 在运行，但浏览器或 `curl` 提示 `Connection refused` | 服务器上的服务没有在运行。 | 请管理员按第 12.3 步检查。 |
+| 连接服务器或启动 tunnel 时出现 `Address already in use` | 你电脑上的另一个程序（常常是之前没关的 SSH 连接）已经占用了这个本地端口。 | 关掉旧的连接，或者换一个本地端口（见下文）。 |
+| SSH 终端里出现 `open failed: connect failed: Connection refused`，同时浏览器或 `curl` 提示连接被重置 | 服务器上的服务没有在运行。 | 请管理员按第 12.1 步检查。 |
 | tunnel 的终端里出现 `open failed: administratively prohibited` | 你的 SSH key 没有被允许转发到这个端口。 | 联系管理员（第 8.2 和 11.2 步）。 |
 | `Permission denied (publickey)` | 服务器不认识你的 key，或者 SSH 用了另一个 key。 | 检查 `~/.ssh/config` 里的 `IdentityFile`；请管理员添加你的公钥。 |
 | 连接超时 | 从你的网络连不到服务器的 22 端口。 | 向管理员询问网络或 VPN 方面的要求。 |
@@ -1484,6 +1487,8 @@ ssh -N -L 18000:127.0.0.1:8000 -L 18080:127.0.0.1:8080 llm-gpu
 ```
 
 然后在浏览器中打开 `http://localhost:18080`；运行 Python 示例前，先执行 `export VLLM_BASE_URL="http://127.0.0.1:18000/v1"`。
+
+管理员则在 `~/.ssh/config` 里换本地端口：把两行 `LocalForward` 的第一个数字换掉，例如 `LocalForward 18080 127.0.0.1:8080`，然后重新连接。
 
 <div align="right">
 
@@ -1509,6 +1514,11 @@ ssh -N -L 18000:127.0.0.1:8000 -L 18080:127.0.0.1:8080 llm-gpu
 - Open WebUI 0.13.5：用 uv 安装，并连接到模拟 API。验证了通过环境变量建立连接、创建第一个管理员账号、注册自动关闭、**Add User**、**Make Public**、两个账号的对话历史相互隔离，以及重启后数据仍然保留。第 10 步和第 11 步中的界面名称来自这次运行。
 - 第 8 步和第 11 步中受限 SSH key 的选项以及 `ssh -N -L` tunnel：对接本地的测试 SSH 服务器。
 
+已通过 SSH 在一台 RONIN 机器上执行（Ubuntu 22.04，2026 年 12 月 8 日），没有启动 vLLM 或 Open WebUI：
+
+- 第 1.4 步的 SSH 别名：一条连接在服务器上执行命令的同时，把本地端口转发到服务器上只监听 `127.0.0.1` 的服务。
+- 第 5、10、12 步中用到的 tmux：SSH 连接关闭后会话继续运行；在会话内 `export` 的变量在会话外不存在。
+
 仅对照官方文档和源代码核对过，仍需在 GPU 服务器上确认：
 
 - 第 1 步（RONIN 和 AWS 控制台）以及第 2 步的输出。
@@ -1516,7 +1526,7 @@ ssh -N -L 18000:127.0.0.1:8000 -L 18080:127.0.0.1:8080 llm-gpu
 - 第 4 步：完整的 16.4 GB 下载。
 - 第 5 步：`vllm serve` 及其所有参数、加载时间和显存占用。
 - 第 6、7、9 步对接真实的 vLLM 服务，以及第 10 步中 Open WebUI 连接到 vLLM。
-- 第 12 步（tmux 和停止实例）、第 13 步中的错误信息，以及更大模型的配置。
+- 第 12 步（停止和再次启动服务、停止实例）、第 13 步中的错误信息，以及更大模型的配置。
 
 <a id="security"></a>
 
