@@ -199,7 +199,9 @@ The procedure stays the same. Only these things change:
      --max-model-len 8192 \
      --gpu-memory-utilization 0.90 \
      --tensor-parallel-size 4 \
-     --default-chat-template-kwargs '{"enable_thinking": false}'
+     --default-chat-template-kwargs '{"enable_thinking": false}' \
+     --enable-auto-tool-choice \
+     --tool-call-parser hermes
    ```
 
 4. **Clients (Steps 6–11).** Send `qwen3-32b` instead of `qwen3-8b` as the model name. For the Python example, run `export VLLM_MODEL="qwen3-32b"` first.
@@ -559,7 +561,9 @@ vllm serve ~/models/Qwen3-8B \
   --max-model-len 8192 \
   --gpu-memory-utilization 0.90 \
   --tensor-parallel-size 1 \
-  --default-chat-template-kwargs '{"enable_thinking": false}'
+  --default-chat-template-kwargs '{"enable_thinking": false}' \
+  --enable-auto-tool-choice \
+  --tool-call-parser hermes
 ```
 
 The command keeps running and prints its log. Leave the session without stopping vLLM: press <kbd>Ctrl</kbd>+<kbd>b</kbd>, release, then press <kbd>d</kbd>. This is called detaching.
@@ -575,6 +579,8 @@ The command keeps running and prints its log. Leave the session without stopping
 | `--gpu-memory-utilization 0.90` | Upper limit for the share of GPU memory that vLLM may use for weights, working memory and KV cache. 0.90 leaves 10% as a safety margin. A lower value leaves less room for the KV cache. vLLM may print a warning that part of the free memory is kept out of the KV cache; with this setting that is expected. |
 | `--tensor-parallel-size 1` | Number of GPUs the model is split across. `1` means a single GPU. |
 | `--default-chat-template-kwargs '{"enable_thinking": false}'` | Qwen3 can write out a reasoning phase before it answers. This switches it off by default, which gives shorter, direct answers. |
+| `--enable-auto-tool-choice` | Accepts requests that include tools and lets the model decide whether to call one. Open WebUI (Step 10) attaches its built-in tools to chat requests. |
+| `--tool-call-parser hermes` | How vLLM reads a tool call in the model's output. `hermes` is the parser for the format Qwen3 uses. |
 | `VLLM_API_KEY` | API authentication. Clients must send this key with every request to `/v1/...`. It is passed as an environment variable so that it does not appear in the command line. |
 
 > [!WARNING]
@@ -1231,7 +1237,9 @@ vllm serve ~/models/Qwen3-8B \
   --max-model-len 8192 \
   --gpu-memory-utilization 0.90 \
   --tensor-parallel-size 1 \
-  --default-chat-template-kwargs '{"enable_thinking": false}'
+  --default-chat-template-kwargs '{"enable_thinking": false}' \
+  --enable-auto-tool-choice \
+  --tool-call-parser hermes
 ```
 
 Detach with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>. Then start Open WebUI:

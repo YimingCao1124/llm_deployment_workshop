@@ -199,7 +199,9 @@ GPU 显存被三部分占用：
      --max-model-len 8192 \
      --gpu-memory-utilization 0.90 \
      --tensor-parallel-size 4 \
-     --default-chat-template-kwargs '{"enable_thinking": false}'
+     --default-chat-template-kwargs '{"enable_thinking": false}' \
+     --enable-auto-tool-choice \
+     --tool-call-parser hermes
    ```
 
 4. **客户端（第 6–11 步）。** 请求里的模型名用 `qwen3-32b` 代替 `qwen3-8b`。运行 Python 示例前先执行 `export VLLM_MODEL="qwen3-32b"`。
@@ -559,7 +561,9 @@ vllm serve ~/models/Qwen3-8B \
   --max-model-len 8192 \
   --gpu-memory-utilization 0.90 \
   --tensor-parallel-size 1 \
-  --default-chat-template-kwargs '{"enable_thinking": false}'
+  --default-chat-template-kwargs '{"enable_thinking": false}' \
+  --enable-auto-tool-choice \
+  --tool-call-parser hermes
 ```
 
 这条命令会一直运行并输出日志。离开这个会话但不停止 vLLM：按 <kbd>Ctrl</kbd>+<kbd>b</kbd>，松开，再按 <kbd>d</kbd>。这个操作叫 detach。
@@ -575,6 +579,8 @@ vllm serve ~/models/Qwen3-8B \
 | `--gpu-memory-utilization 0.90` | vLLM 可使用的 GPU 显存比例上限，包括权重、工作内存和 KV cache。0.90 留出 10% 作为安全余量。这个值越低，留给 KV cache 的空间越少。vLLM 可能会打印一条警告，说有一部分空闲显存没有用于 KV cache；在这个设置下这是正常的。 |
 | `--tensor-parallel-size 1` | 模型拆分到几块 GPU 上。`1` 表示单块 GPU。 |
 | `--default-chat-template-kwargs '{"enable_thinking": false}'` | Qwen3 可以在回答之前先输出一段推理过程。这个参数默认把它关掉，回答更短、更直接。 |
+| `--enable-auto-tool-choice` | 接受带工具的请求，由模型决定是否调用。Open WebUI（第 10 步）会在聊天请求里带上它的内置工具。 |
+| `--tool-call-parser hermes` | vLLM 解读模型输出中工具调用的方式。`hermes` 是 Qwen3 所用格式对应的 parser。 |
 | `VLLM_API_KEY` | API 认证。客户端对 `/v1/...` 的每个请求都必须带上这个 key。它通过环境变量传入，这样就不会出现在命令行里。 |
 
 > [!WARNING]
@@ -1231,7 +1237,9 @@ vllm serve ~/models/Qwen3-8B \
   --max-model-len 8192 \
   --gpu-memory-utilization 0.90 \
   --tensor-parallel-size 1 \
-  --default-chat-template-kwargs '{"enable_thinking": false}'
+  --default-chat-template-kwargs '{"enable_thinking": false}' \
+  --enable-auto-tool-choice \
+  --tool-call-parser hermes
 ```
 
 用 <kbd>Ctrl</kbd>+<kbd>b</kbd>、然后 <kbd>d</kbd> 来 detach。然后启动 Open WebUI：
